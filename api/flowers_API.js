@@ -17,6 +17,11 @@ const html_colors = require("./colors.json");
 var base_colors = [];
 var base_color_names = [];
 
+// Directory listing cache
+var cachedFlowers = [];
+var lastCacheTime = 0;
+const CACHE_DURATION = 60000; // 1 minute in milliseconds
+
 function getBaseColors() {
   for (var i in html_colors) {
     base_colors.push(html_colors[i]);
@@ -184,18 +189,11 @@ const requestListener = function (req, res) {
   var flower;
   var arrFlowers = []
 
-  fs.readdir(directoryPath, function (err, files) {
-    //handle errors
-    if (err) {
-        return console.log('Unable to scan directory: ' + err);
-    }
-
-    //list all files
-    files.forEach(function (file) {
-        // Do whatever you want to do with the file
-        arrFlowers.push(file);
-    });
-
+  // Use cached directory listing if available and fresh
+  var now = Date.now();
+  if (cachedFlowers.length > 0 && (now - lastCacheTime) < CACHE_DURATION) {
+    // Use cache
+    arrFlowers = cachedFlowers;
     var rand = Math.floor(Math.random() * arrFlowers.length);
     flower = arrFlowers[rand]
 
@@ -203,10 +201,36 @@ const requestListener = function (req, res) {
     floutput.flower = flower
 
     getMetadata(floutput, res)
+  } else {
+    // Refresh cache
+    fs.readdir(directoryPath, function (err, files) {
+      //handle errors
+      if (err) {
+          return console.log('Unable to scan directory: ' + err);
+      }
 
-//    console.log(floutput)
+      //list all files
+      files.forEach(function (file) {
+          // Do whatever you want to do with the file
+          arrFlowers.push(file);
+      });
 
-  });
+      // Update cache
+      cachedFlowers = arrFlowers;
+      lastCacheTime = now;
+
+      var rand = Math.floor(Math.random() * arrFlowers.length);
+      flower = arrFlowers[rand]
+
+      var floutput = {}
+      floutput.flower = flower
+
+      getMetadata(floutput, res)
+
+  //    console.log(floutput)
+
+    });
+  }
 };
 
 const server = http.createServer(requestListener);

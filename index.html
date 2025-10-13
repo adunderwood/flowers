@@ -2,6 +2,7 @@
 
 <html>
   <head>
+    <meta charset="UTF-8">
     <title>Flowers for Tara</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <link rel="stylesheet" href="./styles/main.css">
@@ -9,97 +10,100 @@
 
   <body>
 
-    <div id="modal">
-      <div class="help">
-        <h3>
-          Keyboard Shortcuts:
-        </h3>
-
-        <ul>
-          <li>Next: &#x2192 or <u>N</u></li>
-          <li>Back: &#x2190 or <u>B</u></li>
-          <li>&nbsp;</li>
-          <li>Automatic Mode: <u>A</u></li>
-          <li>&nbsp;</li>
-          <li>Download: <u>D</u></li>
-          <li>Open in a New Tab: <u>T</u></li>
-          <li>&nbsp;</li>
-          <li>Help: <u>H</u></li>
-          <li><div class="hr"><hr></div></li>
-          <li>Save on Mobile: Long Press</li>
-        </ul>
-      </div>
-    </div>
-
-    <div id="help" onclick="closeHelp()" onsubmit="return false;">
-      <menu class="close"><a class="x" href="javascript: closeHelp()">X</a></menu>
-
-      <div class="help">
-
-        <p>
-          Flower Count: <span id="flowerCount">0</span>
-        </p>
-
-        <h3>
-          Keyboard Shortcuts:
-        </h3>
-
-        <ul>
-          <li>Next: &#x2192 or <u>N</u></li>
-          <li>Back: &#x2190 or <u>B</u></li>
-          <li>&nbsp;</li>
-          <li>Automatic Mode: A</li>
-          <li>&nbsp;</li>
-          <li>Download: <u>D</u></li>
-          <li>Open in a New Tab: <u>T</u></li>
-          <li>&nbsp;</li>
-          <li>Help: <u>H</u></li>
-          <li>&nbsp;</li>
-          <li><span title="Turning history off may save system resources">Use Session History</span>: <input id="historySetting" type="checkbox" onclick="setHistory()" checked></li>
-          <li><div class="hr"><hr></div></li>
-          <li>Save on Mobile: Long Press</li>
-          <li>&nbsp;</li>
-          <li>&nbsp;</li>
-          <li><a href="javascript:closeHelp()">Close Help</a></li>
-        </ul>
-      </div>
-    </div>
-
-    <div id="automatic" onclick="closeAuto()">
-      <menu class="close"><a class="x" href="javascript: closeAuto()">X</a></menu>
-      <div class="help">
-        <form id="automatic_advance" onsubmit="return false;">
-          <h3>Fully Automatic</h3>
-
-          <strong>Speed:</strong>
-          <input id="speed_1" type="button" value="1" onclick="startAutomaticTimer(60000, this);">
-          <input id="speed_2" type="button" value="2" onclick="startAutomaticTimer(30000, this);">
-          <input id="speed_3" type="button" value="3" onclick="startAutomaticTimer(15000, this);">
-          <input id="speed_4" type="button" value="4" onclick="startAutomaticTimer(10000, this);">
-          <input id="speed_5" type="button" value="5" onclick="startAutomaticTimer(5000, this);">
-          <input id="speed_6" type="button" value="6" onclick="startAutomaticTimer(2000, this);">
-          <input id="speed_7" type="button" value="7" onclick="startAutomaticTimer(1000, this);">
-          <input id="speed_8" type="button" value="8" onclick="startAutomaticTimer(500, this);">
-          <input id="speed_9" type="button" value="9" onclick="startAutomaticTimer(250, this);">
-          <input id="speed_10" type="button" value="Fastest" onclick="startAutomaticTimer(125, this);">
-          <input id="speed_11" type="button" value="Ludicrous Speed" onclick="startAutomaticTimer(60, this);">
-
-          <br>
-          
-          <p>
-            <input type="button" class="stop" value="Stop" onclick="stopAutomaticTimer(true);">
-          </p>
-        </form>
+    <div id="loading">
+      <div class="loading-content">
+        <img src="/flowers/loading.gif" alt="Loading...">
+        <p>Loading</p>
       </div>
     </div>
 
     <div id="history"></div>
 
+    <div id="toast"></div>
+
     <main id="page">
     </main>
 
+    <div id="hamburgerMenu">
+      <div class="hamburger-icon">
+        <span></span>
+        <span></span>
+        <span></span>
+      </div>
+      <nav class="hamburger-dropdown">
+        <!-- Main Menu -->
+        <div class="menu-panel" id="mainMenu">
+          <div class="menu" id="fullscreenMenuItem" title="Toggle fullscreen mode"><a href="javascript:toggleFullscreen()"><u>F</u>ullscreen</a></div>
+          <div class="menu" title="Copy Image to the Clipboard"><a href="javascript:copyImageToClipboard()"><u>C</u>opy Image</a></div>
+          <div class="menu" title="Copy Image URL to the Clipboard"><a href="javascript:copyURLToClipboard()">Copy <u>U</u>RL</a></div>
+          <div class="menu" title="Open the image in New Tab"><a href="javascript:openFlower('tab')">Open in New <u>T</u>ab</a></div>
+          <div class="menu" title="Save this image to your computer"><a href="javascript:openFlower('download')"><u>D</u>ownload Image</a></div>
+          <div class="menu" title="Automatic mode"><a href="javascript:showAutoSubmenu()"><u>A</u>utomatic Mode</a></div>
+          <div class="menu" title="Show the help screen"><a href="javascript:showHelpSubmenu()"><u>H</u>elp</a></div>
+        </div>
+
+        <!-- Automatic Submenu -->
+        <div class="menu-panel submenu" id="autoSubmenu">
+          <div class="menu back-button"><a href="javascript:showMainMenu()">← Back</a></div>
+          <div class="submenu-content">
+            <h3>Automatic Mode</h3>
+            <strong>Speed:</strong>
+            <div class="speed-buttons">
+              <input id="speed_1" type="button" value="1" onclick="startAutomaticTimer(60000, this);">
+              <input id="speed_2" type="button" value="2" onclick="startAutomaticTimer(30000, this);">
+              <input id="speed_3" type="button" value="3" onclick="startAutomaticTimer(15000, this);">
+              <input id="speed_4" type="button" value="4" onclick="startAutomaticTimer(10000, this);">
+              <input id="speed_5" type="button" value="5" onclick="startAutomaticTimer(5000, this);">
+              <input id="speed_6" type="button" value="6" onclick="startAutomaticTimer(2000, this);">
+              <input id="speed_7" type="button" value="7" onclick="startAutomaticTimer(1000, this);">
+              <input id="speed_8" type="button" value="8" onclick="startAutomaticTimer(500, this);">
+              <input id="speed_9" type="button" value="9" onclick="startAutomaticTimer(250, this);">
+              <input id="speed_10" type="button" value="Fastest" onclick="startAutomaticTimer(125, this);">
+              <input id="speed_11" type="button" value="Ludicrous" onclick="startAutomaticTimer(60, this);">
+            </div>
+            <strong>Music Sync:</strong>
+            <div class="music-buttons">
+              <input id="music_sync_start" type="button" value="Start Music Sync" onclick="startMusicSync();">
+              <input id="music_sync_stop" type="button" value="Stop Music Sync" onclick="stopMusicSync();">
+            </div>
+            <input type="button" class="stop" value="Stop" onclick="stopAutomaticTimer(true); stopMusicSync();">
+          </div>
+        </div>
+
+        <!-- Help Submenu -->
+        <div class="menu-panel submenu" id="helpSubmenu">
+          <div class="menu back-button"><a href="javascript:showMainMenu()">← Back</a></div>
+          <div class="submenu-content help-content">
+            <p>Flower Count: <span id="flowerCount2">0</span></p>
+            <h3>Keyboard Shortcuts:</h3>
+            <ul>
+              <li>Next: → or <u>N</u></li>
+              <li>Back: ← or <u>B</u></li>
+              <li>&nbsp;</li>
+              <li>Automatic Mode: <u>A</u></li>
+              <li>Music Sync: <u>A</u> → Music Sync</li>
+              <li>&nbsp;</li>
+              <li>Copy Image: <u>C</u></li>
+              <li>Copy URL: <u>U</u></li>
+              <li>Download: <u>D</u></li>
+              <li>Open in a New Tab: <u>T</u></li>
+              <li>Fullscreen: <u>F</u></li>
+              <li>&nbsp;</li>
+              <li>Help: <u>H</u></li>
+              <li>&nbsp;</li>
+              <li><span title="Turning history off may save system resources">Use Session History</span>: <input id="historySettingMenu" type="checkbox" onclick="setHistory()" checked></li>
+              <li>&nbsp;</li>
+              <li>Mobile Menu: Two-Finger Tap</li>
+              <li>Save on Mobile: Long Press</li>
+            </ul>
+          </div>
+        </div>
+      </nav>
+    </div>
+
     <nav id="contextMenu">
-      <div class="menu" title="Copy to Clipboard"><a href="javascript:copyImageToClipboard()"><u>C</u>opy to Clipboard</a></div>
+      <div class="menu" title="Copy Image to the Clipboard"><a href="javascript:copyImageToClipboard()"><u>C</u>opy Image</a></div>
+      <div class="menu" title="Copy Image URL to the Clipboard"><a href="javascript:copyURLToClipboard()">Copy <u>U</u>RL</a></div>
       <div class="menu" title="Open the image in New Tab"><a href="javascript:openFlower('tab')">Open in New <u>T</u>ab</a></div>
       <div class="menu" title="Save this image to your computer"><a href="javascript:openFlower('download')"><u>D</u>ownload Image</a></div>
       <div class="menu" title="Automatic mode"><a href="javascript:showAuto()"><u>A</u>utomatic Mode</a></div>

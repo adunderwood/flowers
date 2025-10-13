@@ -1,11 +1,15 @@
 // config
+const BASE_URL = "https://alanunderwood.com";
 const API_URL = "/flowers/api";
 const IMAGES_URL = "/flowers/images/";
 
 // resize image quickly
-var initial_buffer = 100;
-var buffer = 2;
+var initial_buffer = 15;
+var buffer = 3;
 var delay = 5000;
+
+// track current buffer level for dynamic loading
+var currentBufferSize = 0;
 
 // track the number of flowers the user has seen
 var flowerCount = 1;
@@ -16,6 +20,8 @@ var firstUse = true;
 var historySetting = true;
 
 var automaticTimer;
+var consecutiveFailedLoads = 0;
+var maxConsecutiveFailures = 5;
 
 async function copyImageToClipboard(imageElement) {
   var page = document.getElementById("page");
@@ -57,11 +63,31 @@ async function copyImageToClipboard(imageElement) {
   }
 }
 
-function clearSpeedSelected() {
-  for (var i = 0; i < 11; i++) {
-    el = document.getElementById("speed_" + (i + 1));
-    el.classList.remove("selected");
+async function copyURLToClipboard() {
+  var page = document.getElementById("page");
+  var flower = page.firstElementChild;
+
+  var url = flower.style.backgroundImage.match(/url\(["']?([^"']*)["']?\)/)[1];
+
+  // Prepend base URL if it's a relative path
+  if (!url.startsWith("http://") && !url.startsWith("https://")) {
+    url = BASE_URL + url;
   }
+
+  try {
+    await navigator.clipboard.writeText(url);
+    console.log("URL copied to clipboard!");
+  } catch (error) {
+    console.error("Failed to copy URL to clipboard:", error);
+  }
+}
+
+function clearSpeedSelected() {
+  // Clear all selected speed buttons (handles both old modal and new menu)
+  var allSpeedButtons = document.querySelectorAll('input[type="button"][id^="speed_"]');
+  allSpeedButtons.forEach(function(btn) {
+    btn.classList.remove("selected");
+  });
 }
 
 function startAutomaticTimer(speed, el) {
@@ -69,10 +95,76 @@ function startAutomaticTimer(speed, el) {
   clearSpeedSelected();
   el.classList.add("selected");
 
-  clearTimer();
-  automaticTimer = setInterval(function () {
-    nextFlower(true); // increment flower
-  }, speed);
+  // Calculate needed buffer based on speed
+  var neededBuffer = 0;
+  if (speed >= 15000) {
+    // Slow speeds (1-3): 15 images
+    neededBuffer = 15;
+  } else if (speed >= 5000) {
+    // Medium-slow speeds (4-5): 25 images
+    neededBuffer = 25;
+  } else if (speed >= 1000) {
+    // Medium-fast speeds (6-7): 40 images
+    neededBuffer = 40;
+  } else if (speed >= 250) {
+    // Fast speeds (8-9): 60 images
+    neededBuffer = 60;
+  } else {
+    // Ludicrous speeds (10-11): 80 images
+    neededBuffer = 80;
+  }
+
+  // Get current page buffer size (count only loaded images)
+  var page = document.getElementById("page");
+  var allDivs = page.getElementsByTagName("div");
+  var currentPageBuffer = 0;
+  for (var i = 0; i < allDivs.length; i++) {
+    if (allDivs[i].getAttribute("data-loaded") === "true") {
+      currentPageBuffer++;
+    }
+  }
+
+  // Only load MORE images if we need them (never reduce buffer)
+  if (neededBuffer > currentPageBuffer) {
+    var additionalNeeded = neededBuffer - currentPageBuffer;
+    console.log(
+      "Loading " + additionalNeeded + " additional images for automatic mode"
+    );
+    for (var i = 0; i < additionalNeeded; i++) {
+      getNewImage();
+    }
+
+    // Wait for buffer to load before starting timer
+    console.log("Waiting for buffer to load...");
+    var bufferCheckInterval = setInterval(function () {
+      var page = document.getElementById("page");
+      var allDivs = page.getElementsByTagName("div");
+      var loadedImages = 0;
+
+      // Count only loaded images
+      for (var i = 0; i < allDivs.length; i++) {
+        if (allDivs[i].getAttribute("data-loaded") === "true") {
+          loadedImages++;
+        }
+      }
+
+      if (loadedImages >= neededBuffer) {
+        console.log("Buffer ready! Starting automatic mode.");
+        clearInterval(bufferCheckInterval);
+
+        clearTimer();
+        automaticTimer = setInterval(function () {
+          nextFlower(true); // increment flower
+        }, speed);
+      }
+    }, 250);
+  } else {
+    // Buffer already sufficient, start immediately
+    clearTimer();
+    automaticTimer = setInterval(function () {
+      nextFlower(true); // increment flower
+    }, speed);
+  }
 
   // save user value for comparison
   userSpeed = speed;
@@ -82,9 +174,172 @@ function clearTimer() {
   clearInterval(automaticTimer);
 }
 
+// ============================================================================
+// MUSIC SYNC FEATURE - Beat detection via microphone
+// This entire section can be removed if the feature doesn't work out
+// ============================================================================
+
+var audioContext = null;
+var analyser = null;
+var microphone = null;
+var beatDetectionInterval = null;
+var lastBeatTime = 0;
+var beatThreshold = 1.3; // Beat must be 25% louder than average
+var beatCooldown = 250; // Minimum ms between beats (~150 BPM)
+var bassHistory = []; // Track recent bass levels for adaptive threshold
+var historySize = 10; // Number of samples to track
+
+async function startMusicSync() {
+  try {
+    // Stop automatic mode if running
+    stopAutomaticTimer();
+
+    // Request microphone access
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+    // Set up Web Audio API
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = audioContext.createAnalyser();
+    microphone = audioContext.createMediaStreamSource(stream);
+
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.3;
+    microphone.connect(analyser);
+
+    console.log("Music sync started - listening for beats");
+
+    // Start beat detection loop
+    detectBeats();
+  } catch (error) {
+    console.error("Failed to access microphone:", error);
+    alert(
+      "Could not access microphone. Please grant permission to use music sync."
+    );
+  }
+}
+
+function detectBeats() {
+  const bufferLength = analyser.frequencyBinCount;
+  const dataArray = new Uint8Array(bufferLength);
+
+  beatDetectionInterval = setInterval(() => {
+    analyser.getByteFrequencyData(dataArray);
+
+    // Check different frequency ranges
+    // On laptop speakers, the "punch" is in the mids, not deep bass
+    const lowStart = Math.floor(bufferLength * 0.05); // Skip very low (5%)
+    const lowEnd = Math.floor(bufferLength * 0.35); // Mid-low range (35%)
+    const midEnd = Math.floor(bufferLength * 0.6); // Mid range (60%)
+    const highStart = Math.floor(bufferLength * 0.75); // High freq (75%+)
+
+    let lowMid = 0;
+    let mid = 0;
+    let high = 0;
+
+    // Low-mid frequencies (5-35% - where kick "punch" lives on laptop speakers)
+    for (let i = lowStart; i < lowEnd; i++) {
+      lowMid += dataArray[i];
+    }
+    lowMid = lowMid / (lowEnd - lowStart);
+
+    // Mid frequencies (35-60%)
+    for (let i = lowEnd; i < midEnd; i++) {
+      mid += dataArray[i];
+    }
+    mid = mid / (midEnd - lowEnd);
+
+    // High frequencies (75%+)
+    for (let i = highStart; i < bufferLength; i++) {
+      high += dataArray[i];
+    }
+    high = high / (bufferLength - highStart);
+
+    // Use low-mid for detection (where the kick punch is on laptop speakers)
+    const currentBass = lowMid;
+
+    // Debug: log all ranges periodically
+    if (Math.random() < 0.1) {
+      // 10% of the time
+      /* console.log(
+        `LowMid: ${lowMid.toFixed(1)}, Mid: ${mid.toFixed(
+          1
+        )}, High: ${high.toFixed(1)}`
+      ); */
+    }
+
+    // Track bass history for adaptive threshold
+    bassHistory.push(currentBass);
+    if (bassHistory.length > historySize) {
+      bassHistory.shift();
+    }
+
+    // Calculate average bass level from history, but cap it
+    // This prevents the threshold from rising too high during loud music
+    let historicalAverage =
+      bassHistory.reduce((a, b) => a + b, 0) / bassHistory.length;
+    historicalAverage = Math.min(historicalAverage, 100); // Cap at 100
+
+    const now = Date.now();
+
+    // Detect beat: current bass must be significantly higher than recent average
+    // AND enough time must have passed since last beat
+    if (
+      currentBass > historicalAverage * beatThreshold &&
+      now - lastBeatTime > beatCooldown &&
+      currentBass > 20
+    ) {
+      // Lowered threshold for deep bass
+      const timeSinceLastBeat = lastBeatTime > 0 ? now - lastBeatTime : 0;
+      lastBeatTime = now;
+      /* console.log(
+        `[${new Date().toLocaleTimeString()}.${
+          now % 1000
+        }] Beat! Current: ${currentBass.toFixed(
+          1
+        )}, Avg: ${historicalAverage.toFixed(1)}, Gap: ${timeSinceLastBeat}ms`
+      ); */
+      onBeatDetected();
+    }
+  }, 50); // Check every 50ms
+}
+
+function onBeatDetected() {
+  //console.log("Beat detected!");
+  nextFlower(true);
+}
+
+function stopMusicSync() {
+  console.log("Music sync stopped");
+
+  // Clean up audio resources
+  if (beatDetectionInterval) {
+    clearInterval(beatDetectionInterval);
+    beatDetectionInterval = null;
+  }
+
+  if (microphone) {
+    microphone.disconnect();
+    microphone = null;
+  }
+
+  if (audioContext) {
+    audioContext.close();
+    audioContext = null;
+  }
+
+  analyser = null;
+  lastBeatTime = 0;
+  bassHistory = []; // Clear history for next session
+}
+
+// ============================================================================
+// END MUSIC SYNC FEATURE
+// ============================================================================
+
 function stopAutomaticTimer(userInitiated = false) {
   clearSpeedSelected();
   clearInterval(automaticTimer);
+  consecutiveFailedLoads = 0; // Reset failure counter
 }
 
 var poll = setInterval(function () {
@@ -95,10 +350,12 @@ var poll = setInterval(function () {
     var wait_a_second = setTimeout(function () {
       console.log("GO!");
 
-      var modal = document.getElementById("modal");
-      modal.style.display = "none";
+      var loading = document.getElementById("loading");
+      if (loading) {
+        loading.style.display = "none";
+      }
 
-      // if you waited for the modal to clear, update the count normally
+      // if you waited for the initial load, update the count normally
       firstUse = false;
 
       clearInterval(poll);
@@ -112,6 +369,14 @@ function setHistory() {
   var e = window.event;
 
   historySetting = !historySetting;
+
+  // Sync both checkboxes
+  var historyCheckbox = document.getElementById("historySetting");
+  var historyCheckboxMenu = document.getElementById("historySettingMenu");
+
+  if (historyCheckbox) historyCheckbox.checked = historySetting;
+  if (historyCheckboxMenu) historyCheckboxMenu.checked = historySetting;
+
   e.stopPropagation();
 }
 
@@ -196,53 +461,33 @@ function loaded() {
 }
 
 function showHelp() {
-  // update flower count
-  if (!firstUse) {
-    var fc = document.getElementById("flowerCount");
-    fc.innerHTML = flowerCount.toString(); // + " of " + totalCount.toString();
+  // Open hamburger menu and show help submenu
+  var hamburgerMenu = document.getElementById("hamburgerMenu");
+  if (!hamburgerMenu.classList.contains("active")) {
+    hamburgerMenu.classList.add("active");
   }
 
   // close context menu
   var ctxMenu = document.getElementById("contextMenu");
   ctxMenu.style.display = "none";
 
-  var modal = document.getElementById("help");
-  //help.style.display = "block";
-  modal.style.zIndex = 999;
-  fadeIn(modal, 200);
+  showHelpSubmenu();
 }
 
 function showAuto() {
+  // Open hamburger menu and show automatic submenu
+  var hamburgerMenu = document.getElementById("hamburgerMenu");
+  if (!hamburgerMenu.classList.contains("active")) {
+    hamburgerMenu.classList.add("active");
+  }
+
   // close context menu
   var ctxMenu = document.getElementById("contextMenu");
   ctxMenu.style.display = "none";
 
-  var modal = document.getElementById("automatic");
-  //help.style.display = "block";
-  modal.style.zIndex = 999;
-  fadeIn(modal, 200);
+  showAutoSubmenu();
 }
 
-function closeHelp() {
-  var modal = document.getElementById("help");
-  //help.style.display = "none";
-  fadeOut(modal, 0, 200, 9);
-
-  firstUse = false;
-}
-
-function closeAuto() {
-  var modal = document.getElementById("automatic");
-  //help.style.display = "none";
-  fadeOut(modal, 0, 200, 9);
-
-  firstUse = false;
-}
-
-function closeModal() {
-  var modal = document.getElementById("modal");
-  modal.style.display = "none";
-}
 
 function openFlower(action) {
   if (!action) {
@@ -273,7 +518,7 @@ function nextFlower(key = false) {
   var page = document.getElementById("page");
   page_flowers = page.getElementsByTagName("div");
 
-  var nextFlower = page_flowers[1];
+  var nextImage = page_flowers[1];
   var target = page_flowers[0];
 
   var e, w, posX, posY;
@@ -291,6 +536,34 @@ function nextFlower(key = false) {
     // override on keystroke
     // 80% forward
     if (target) {
+      // Check if image is loaded
+      var isLoaded = target.getAttribute("data-loaded") === "true";
+
+      if (!isLoaded) {
+        // Image not loaded yet
+        consecutiveFailedLoads++;
+        console.log("Image not loaded, moving to back of buffer. Consecutive failures: " + consecutiveFailedLoads);
+
+        // If too many consecutive failures, pause automatic mode to let images catch up
+        if (consecutiveFailedLoads >= maxConsecutiveFailures) {
+          console.log("Too many consecutive load failures - pausing automatic mode");
+          stopAutomaticTimer();
+          consecutiveFailedLoads = 0;
+          showToast("Images are loading too slowly. Please try a slower speed or wait for images to load.");
+          return false;
+        }
+
+        page.appendChild(target);
+        // Load more images and skip this advance
+        for (var i = 0; i < buffer; i++) {
+          getNewImage();
+        }
+        return false;
+      }
+
+      // Reset failure counter on successful load
+      consecutiveFailedLoads = 0;
+
       //target.remove();
       moveToHistory(target);
     } else {
@@ -410,7 +683,7 @@ function getNewImage() {
 
       var flower = document.getElementById("flower");
       var flower_image = JSON.parse(data).flower;
-      //flower.style.backgroundImage = 'url("images/' + flower_image + '")';
+      var imageUrl = IMAGES_URL + flower_image;
 
       // add a new flower to the end of the loading div on click
       var div = document.createElement("div");
@@ -418,11 +691,23 @@ function getNewImage() {
       div.id = flower_image.replace(".jpg", "").replace(".jpeg", "");
       div.className = "flower-image";
       div.style.backgroundColor = "#222";
-      div.style.backgroundImage = "url('" + IMAGES_URL + flower_image + "')";
       div.setAttribute("onclick", "return nextFlower()");
+      div.setAttribute("data-loaded", "false"); // mark as not loaded yet
 
       if (flower_image) {
         page.appendChild(div);
+
+        // Preload the actual image
+        var img = new Image();
+        img.onload = function () {
+          div.style.backgroundImage = "url('" + imageUrl + "')";
+          div.setAttribute("data-loaded", "true");
+        };
+        img.onerror = function () {
+          console.error("Failed to load image: " + imageUrl);
+          div.remove(); // remove the div if image fails to load
+        };
+        img.src = imageUrl;
       }
     },
     (error) => {
@@ -498,87 +783,74 @@ document.onkeydown = function (e) {
     e.code == "Space" ||
     e.keyCode == "39"
   ) {
-    closeHelp();
-    closeModal();
-    closeAuto();
-
+    closeHamburgerMenu();
     nextFlower(true); // send with keystroke indicator
   }
 
   if (e.key.toLowerCase() == "d") {
-    closeHelp();
-    closeModal();
-    closeAuto();
-
+    closeHamburgerMenu();
     openFlower("download");
   }
 
   if (e.key.toLowerCase() == "t") {
-    closeHelp();
-    closeModal();
-    closeAuto();
-
+    closeHamburgerMenu();
     openFlower("tab");
   }
 
   if (e.key.toLowerCase() == "h") {
-    var help = document.getElementById("help");
-    var o = help.style.zIndex;
+    var hamburgerMenu = document.getElementById("hamburgerMenu");
 
-    if (o != 999) {
-      // only show if it's not already showing
+    if (!hamburgerMenu.classList.contains("active")) {
+      // Menu is closed, open it with help
       showHelp();
     } else {
-      // hide it if it is
-      closeHelp();
+      // Menu is open, close it
+      closeHamburgerMenu();
     }
   }
 
   //e.key == "a" ||
   if (e.key.toLowerCase() == "b" || e.keyCode == "37") {
     // back arrow
-    closeHelp();
-    closeModal();
-
+    closeHamburgerMenu();
     getHistory();
   }
 
   if (e.key.toLowerCase() == "a") {
-    var auto = document.getElementById("automatic");
-    var o = auto.style.zIndex;
+    var hamburgerMenu = document.getElementById("hamburgerMenu");
 
-    // close other modals
-    closeHelp();
-    closeModal();
-
-    if (o != 999) {
-      // only show if it's not already showing
+    if (!hamburgerMenu.classList.contains("active")) {
+      // Menu is closed, open it with automatic
       showAuto();
     } else {
-      // hide it if it is
-      closeAuto();
+      // Menu is open, close it
+      closeHamburgerMenu();
     }
   }
 
   if (e.key.toLowerCase() == "c") {
-    closeHelp();
-    closeModal();
-    closeAuto();
+    closeHamburgerMenu();
+    copyImageToClipboard();
+  }
 
-    openFlower("tab");
+  if (e.key.toLowerCase() == "u") {
+    closeHamburgerMenu();
+    copyURLToClipboard();
+  }
+
+  if (e.key.toLowerCase() == "f") {
+    closeHamburgerMenu();
+    toggleFullscreen();
   }
 
   if (e.key === "Escape" || e.keyCode == 27) {
     // escape
-    //var modal = document.getElementById("modal");
-    //modal.style.display = "none";
     stopAutomaticTimer(); // turn off automatic mode
 
     var ctxMenu = document.getElementById("contextMenu");
     ctxMenu.style.display = "none";
 
-    closeHelp();
-    closeAuto();
+    closeHamburgerMenu();
   }
 };
 
@@ -601,6 +873,166 @@ pageBody.addEventListener(
     ctxMenu.style.display = "";
     ctxMenu.style.left = "";
     ctxMenu.style.top = "";
+  },
+  false
+);
+
+// ============================================================================
+// TOAST NOTIFICATIONS
+// ============================================================================
+
+function showToast(message, duration = 3000) {
+  var toast = document.getElementById("toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+
+  setTimeout(function() {
+    toast.classList.remove("show");
+  }, duration);
+}
+
+// ============================================================================
+// FULLSCREEN - Toggle fullscreen mode
+// ============================================================================
+
+function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    // Enter fullscreen
+    document.documentElement.requestFullscreen().catch(err => {
+      console.error(`Error attempting to enable fullscreen: ${err.message}`);
+    });
+  } else {
+    // Exit fullscreen
+    document.exitFullscreen();
+  }
+}
+
+function updateFullscreenMenuItem() {
+  var menuItem = document.getElementById("fullscreenMenuItem");
+  if (menuItem) {
+    var link = menuItem.querySelector("a");
+    if (document.fullscreenElement) {
+      link.innerHTML = "Exit <u>F</u>ullscreen";
+      menuItem.title = "Exit fullscreen mode";
+    } else {
+      link.innerHTML = "<u>F</u>ullscreen";
+      menuItem.title = "Toggle fullscreen mode";
+    }
+  }
+}
+
+// Listen for fullscreen changes (user can also use browser keyboard shortcuts)
+document.addEventListener('fullscreenchange', updateFullscreenMenuItem);
+
+// ============================================================================
+// HAMBURGER MENU - Mobile and Desktop menu access
+// ============================================================================
+
+// Toggle hamburger menu (for mobile tap and desktop click)
+function toggleHamburgerMenu() {
+  // Close context menu if open
+  var ctxMenu = document.getElementById("contextMenu");
+  ctxMenu.style.display = "none";
+
+  var hamburgerMenu = document.getElementById("hamburgerMenu");
+  hamburgerMenu.classList.toggle("active");
+
+  // Reset to main menu when opening
+  if (hamburgerMenu.classList.contains("active")) {
+    showMainMenu();
+  }
+}
+
+// Close hamburger menu
+function closeHamburgerMenu() {
+  var hamburgerMenu = document.getElementById("hamburgerMenu");
+  hamburgerMenu.classList.remove("active");
+}
+
+// Show main menu
+function showMainMenu() {
+  var mainMenu = document.getElementById("mainMenu");
+  var autoSubmenu = document.getElementById("autoSubmenu");
+  var helpSubmenu = document.getElementById("helpSubmenu");
+
+  mainMenu.classList.remove("slide-left");
+  autoSubmenu.classList.remove("active");
+  helpSubmenu.classList.remove("active");
+}
+
+// Show automatic submenu
+function showAutoSubmenu() {
+  var mainMenu = document.getElementById("mainMenu");
+  var autoSubmenu = document.getElementById("autoSubmenu");
+
+  mainMenu.classList.add("slide-left");
+  autoSubmenu.classList.add("active");
+}
+
+// Show help submenu
+function showHelpSubmenu() {
+  // Update flower count
+  if (!firstUse) {
+    var fc = document.getElementById("flowerCount2");
+    fc.innerHTML = flowerCount.toString();
+  }
+
+  var mainMenu = document.getElementById("mainMenu");
+  var helpSubmenu = document.getElementById("helpSubmenu");
+
+  mainMenu.classList.add("slide-left");
+  helpSubmenu.classList.add("active");
+}
+
+// Mobile: Click on hamburger icon to toggle menu
+var hamburgerIcon = document.querySelector(".hamburger-icon");
+if (hamburgerIcon) {
+  hamburgerIcon.addEventListener("click", function(event) {
+    event.stopPropagation();
+    toggleHamburgerMenu();
+  });
+}
+
+// Close hamburger menu when clicking anywhere on the page
+pageBody.addEventListener("click", function(event) {
+  var hamburgerMenu = document.getElementById("hamburgerMenu");
+  var hamburgerDropdown = document.querySelector(".hamburger-dropdown");
+
+  // If hamburger menu is open and click is outside menu, close it and don't advance flower
+  if (hamburgerMenu.classList.contains("active") &&
+      !hamburgerMenu.contains(event.target) &&
+      !hamburgerDropdown.contains(event.target)) {
+    closeHamburgerMenu();
+    event.stopPropagation();
+    event.preventDefault();
+    return false;
+  }
+}, true);
+
+// Two-finger tap to show hamburger menu on mobile
+var twoFingerTapStart = null;
+pageBody.addEventListener(
+  "touchstart",
+  function (event) {
+    if (event.touches.length === 2) {
+      twoFingerTapStart = Date.now();
+      event.preventDefault(); // Prevent default pinch-zoom
+    }
+  },
+  false
+);
+pageBody.addEventListener(
+  "touchend",
+  function (event) {
+    if (twoFingerTapStart && event.changedTouches.length === 2) {
+      var tapDuration = Date.now() - twoFingerTapStart;
+      if (tapDuration < 300) {
+        // Quick tap (under 300ms)
+        event.preventDefault();
+        toggleHamburgerMenu();
+      }
+      twoFingerTapStart = null;
+    }
   },
   false
 );
