@@ -1,7 +1,8 @@
 // config
 const BASE_URL = "https://alanunderwood.com";
-const API_URL = "/flowers/api";
+const API_URL = "http://localhost:9999/";
 const IMAGES_URL = "/flowers/images/";
+// IMAGES_DIR="/home/user/example/images"  # Absolute path
 
 // resize image quickly
 var initial_buffer = 15;
@@ -22,6 +23,20 @@ var historySetting = true;
 var automaticTimer;
 var consecutiveFailedLoads = 0;
 var maxConsecutiveFailures = 5;
+
+// Screen aspect ratio detection
+function getScreenOrientation() {
+  var width = window.innerWidth;
+  var height = window.innerHeight;
+
+  if (width > height) {
+    return "landscape";
+  } else if (height > width) {
+    return "portrait";
+  } else {
+    return "square";
+  }
+}
 
 async function copyImageToClipboard(imageElement) {
   var page = document.getElementById("page");
@@ -84,13 +99,22 @@ async function copyURLToClipboard() {
 
 function clearSpeedSelected() {
   // Clear all selected speed buttons (handles both old modal and new menu)
-  var allSpeedButtons = document.querySelectorAll('input[type="button"][id^="speed_"]');
-  allSpeedButtons.forEach(function(btn) {
+  var allSpeedButtons = document.querySelectorAll(
+    'input[type="button"][id^="speed_"]'
+  );
+  allSpeedButtons.forEach(function (btn) {
     btn.classList.remove("selected");
   });
 }
 
 function startAutomaticTimer(speed, el) {
+  // Check if this button is already selected (toggle off)
+  if (el.classList.contains("selected")) {
+    clearSpeedSelected();
+    clearTimer();
+    return;
+  }
+
   // select button
   clearSpeedSelected();
   el.classList.add("selected");
@@ -185,9 +209,27 @@ var microphone = null;
 var beatDetectionInterval = null;
 var lastBeatTime = 0;
 var beatThreshold = 1.3; // Beat must be 25% louder than average
-var beatCooldown = 250; // Minimum ms between beats (~150 BPM)
+var beatCooldown = 333; // Minimum ms between beats (matches ludicrous speed)
 var bassHistory = []; // Track recent bass levels for adaptive threshold
 var historySize = 10; // Number of samples to track
+
+function toggleMusicSync() {
+  // Check if music sync is already running
+  if (audioContext !== null) {
+    // Stop music sync
+    stopMusicSync();
+
+    // Update button appearance
+    var btn = document.getElementById("music_sync_start");
+    if (btn) {
+      btn.classList.remove("selected");
+      btn.value = "Start Music Sync";
+    }
+  } else {
+    // Start music sync
+    startMusicSync();
+  }
+}
 
 async function startMusicSync() {
   try {
@@ -207,6 +249,13 @@ async function startMusicSync() {
     microphone.connect(analyser);
 
     console.log("Music sync started - listening for beats");
+
+    // Update button appearance
+    var btn = document.getElementById("music_sync_start");
+    if (btn) {
+      btn.classList.add("selected");
+      btn.value = "Stop Music Sync";
+    }
 
     // Start beat detection loop
     detectBeats();
@@ -330,6 +379,13 @@ function stopMusicSync() {
   analyser = null;
   lastBeatTime = 0;
   bassHistory = []; // Clear history for next session
+
+  // Update button appearance
+  var btn = document.getElementById("music_sync_start");
+  if (btn) {
+    btn.classList.remove("selected");
+    btn.value = "Start Music Sync";
+  }
 }
 
 // ============================================================================
@@ -488,7 +544,6 @@ function showAuto() {
   showAutoSubmenu();
 }
 
-
 function openFlower(action) {
   if (!action) {
     action = "save";
@@ -542,14 +597,21 @@ function nextFlower(key = false) {
       if (!isLoaded) {
         // Image not loaded yet
         consecutiveFailedLoads++;
-        console.log("Image not loaded, moving to back of buffer. Consecutive failures: " + consecutiveFailedLoads);
+        console.log(
+          "Image not loaded, moving to back of buffer. Consecutive failures: " +
+            consecutiveFailedLoads
+        );
 
         // If too many consecutive failures, pause automatic mode to let images catch up
         if (consecutiveFailedLoads >= maxConsecutiveFailures) {
-          console.log("Too many consecutive load failures - pausing automatic mode");
+          console.log(
+            "Too many consecutive load failures - pausing automatic mode"
+          );
           stopAutomaticTimer();
           consecutiveFailedLoads = 0;
-          showToast("Images are loading too slowly. Please try a slower speed or wait for images to load.");
+          showToast(
+            "Images are loading too slowly. Please try a slower speed or wait for images to load."
+          );
           return false;
         }
 
@@ -584,6 +646,14 @@ function nextFlower(key = false) {
     getNewImage();
   }
 
+  // Limit active buffer size to prevent performance issues
+  var maxBufferSize = 80; // Maximum buffered images in DOM
+  var pageImages = page.getElementsByClassName("flower-image");
+  while (pageImages.length > maxBufferSize) {
+    // Remove excess images from the end of the buffer
+    pageImages[pageImages.length - 1].remove();
+  }
+
   return false;
 }
 
@@ -592,6 +662,16 @@ function moveToHistory(target) {
     // only if user has history setting turned on
     var hist = document.getElementById("history");
     hist.appendChild(target);
+
+    // Limit history to prevent performance issues at high speeds
+    var maxHistory = 50;
+    var historyItems = hist.getElementsByClassName("flower-image");
+
+    // Remove oldest items if history exceeds limit
+    while (historyItems.length > maxHistory) {
+      historyItems[0].remove();
+      historyCount--;
+    }
   } else {
     target.remove();
   }
@@ -682,25 +762,45 @@ function getNewImage() {
       //console.log(JSON.parse(data));
 
       var flower = document.getElementById("flower");
-      var flower_image = JSON.parse(data).flower;
-      var imageUrl = IMAGES_URL + flower_image;
+      var flowerData = JSON.parse(data);
+      var flower_image = flowerData.flower;
+      var flower_meta = flowerData.meta;
+
+      // URL-encode the filename to handle special characters including emojis and apostrophes
+      var pathParts = flower_image.split('/');
+      var encodedParts = pathParts.map(function(part) {
+        return encodeURIComponent(part);
+      });
+      var encodedFlowerImage = encodedParts.join('/');
+      var imageUrl = IMAGES_URL + encodedFlowerImage;
 
       // add a new flower to the end of the loading div on click
       var div = document.createElement("div");
 
-      div.id = flower_image.replace(".jpg", "").replace(".jpeg", "");
+      // Sanitize the ID by replacing problematic characters
+      var sanitizedId = flower_image
+        .replace(/\.(jpg|jpeg|png|gif|webp)$/i, "")  // Remove any image extension
+        .replace(/['\u2018\u2019]/g, "_")  // Replace straight and curly apostrophes
+        .replace(/["\u201C\u201D]/g, "_")  // Replace straight and curly quotes
+        .replace(/[^\w\-]/g, "_");  // Replace any other non-alphanumeric characters (including emojis)
+
+      div.id = sanitizedId;
       div.className = "flower-image";
       div.style.backgroundColor = "#222";
-      div.setAttribute("onclick", "return nextFlower()");
+      // Use event handler instead of onclick attribute to avoid escaping issues
+      div.onclick = function() { return nextFlower(); };
       div.setAttribute("data-loaded", "false"); // mark as not loaded yet
 
       if (flower_image) {
+        // Always append - insertBefore causes flicker with absolute positioning
+        // TODO: Aspect ratio sorting needs to be done server-side or with a different approach
         page.appendChild(div);
 
         // Preload the actual image
         var img = new Image();
         img.onload = function () {
-          div.style.backgroundImage = "url('" + imageUrl + "')";
+          // Use quotes when setting via .style property (won't get HTML-encoded)
+          div.style.backgroundImage = 'url("' + imageUrl + '")';
           div.setAttribute("data-loaded", "true");
         };
         img.onerror = function () {
@@ -845,12 +945,19 @@ document.onkeydown = function (e) {
 
   if (e.key === "Escape" || e.keyCode == 27) {
     // escape
-    stopAutomaticTimer(); // turn off automatic mode
-
     var ctxMenu = document.getElementById("contextMenu");
     ctxMenu.style.display = "none";
 
-    closeHamburgerMenu();
+    var hamburgerMenu = document.getElementById("hamburgerMenu");
+
+    // If menu is open, just close it (don't stop automatic mode)
+    if (hamburgerMenu.classList.contains("active")) {
+      closeHamburgerMenu();
+    } else {
+      // If menu is closed, stop automatic mode and music sync
+      stopAutomaticTimer();
+      stopMusicSync();
+    }
   }
 };
 
@@ -886,7 +993,7 @@ function showToast(message, duration = 3000) {
   toast.textContent = message;
   toast.classList.add("show");
 
-  setTimeout(function() {
+  setTimeout(function () {
     toast.classList.remove("show");
   }, duration);
 }
@@ -898,7 +1005,7 @@ function showToast(message, duration = 3000) {
 function toggleFullscreen() {
   if (!document.fullscreenElement) {
     // Enter fullscreen
-    document.documentElement.requestFullscreen().catch(err => {
+    document.documentElement.requestFullscreen().catch((err) => {
       console.error(`Error attempting to enable fullscreen: ${err.message}`);
     });
   } else {
@@ -922,7 +1029,7 @@ function updateFullscreenMenuItem() {
 }
 
 // Listen for fullscreen changes (user can also use browser keyboard shortcuts)
-document.addEventListener('fullscreenchange', updateFullscreenMenuItem);
+document.addEventListener("fullscreenchange", updateFullscreenMenuItem);
 
 // ============================================================================
 // HAMBURGER MENU - Mobile and Desktop menu access
@@ -964,9 +1071,11 @@ function showMainMenu() {
 function showAutoSubmenu() {
   var mainMenu = document.getElementById("mainMenu");
   var autoSubmenu = document.getElementById("autoSubmenu");
+  var helpSubmenu = document.getElementById("helpSubmenu");
 
   mainMenu.classList.add("slide-left");
   autoSubmenu.classList.add("active");
+  helpSubmenu.classList.remove("active");
 }
 
 // Show help submenu
@@ -978,36 +1087,44 @@ function showHelpSubmenu() {
   }
 
   var mainMenu = document.getElementById("mainMenu");
+  var autoSubmenu = document.getElementById("autoSubmenu");
   var helpSubmenu = document.getElementById("helpSubmenu");
 
   mainMenu.classList.add("slide-left");
   helpSubmenu.classList.add("active");
+  autoSubmenu.classList.remove("active");
 }
 
 // Mobile: Click on hamburger icon to toggle menu
 var hamburgerIcon = document.querySelector(".hamburger-icon");
 if (hamburgerIcon) {
-  hamburgerIcon.addEventListener("click", function(event) {
+  hamburgerIcon.addEventListener("click", function (event) {
     event.stopPropagation();
     toggleHamburgerMenu();
   });
 }
 
 // Close hamburger menu when clicking anywhere on the page
-pageBody.addEventListener("click", function(event) {
-  var hamburgerMenu = document.getElementById("hamburgerMenu");
-  var hamburgerDropdown = document.querySelector(".hamburger-dropdown");
+pageBody.addEventListener(
+  "click",
+  function (event) {
+    var hamburgerMenu = document.getElementById("hamburgerMenu");
+    var hamburgerDropdown = document.querySelector(".hamburger-dropdown");
 
-  // If hamburger menu is open and click is outside menu, close it and don't advance flower
-  if (hamburgerMenu.classList.contains("active") &&
+    // If hamburger menu is open and click is outside menu, close it and don't advance flower
+    if (
+      hamburgerMenu.classList.contains("active") &&
       !hamburgerMenu.contains(event.target) &&
-      !hamburgerDropdown.contains(event.target)) {
-    closeHamburgerMenu();
-    event.stopPropagation();
-    event.preventDefault();
-    return false;
-  }
-}, true);
+      !hamburgerDropdown.contains(event.target)
+    ) {
+      closeHamburgerMenu();
+      event.stopPropagation();
+      event.preventDefault();
+      return false;
+    }
+  },
+  true
+);
 
 // Two-finger tap to show hamburger menu on mobile
 var twoFingerTapStart = null;

@@ -177,7 +177,9 @@ async function getMetadata(file, res) {
 
 
 function sendData(file, res) {
-  res.writeHead(200);
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8'
+  });
 
   floutput = JSON.stringify(file)
   res.end(floutput);
