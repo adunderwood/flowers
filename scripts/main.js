@@ -1,7 +1,6 @@
 // config
-const BASE_URL = "https://alanunderwood.com";
-const API_URL = "http://localhost:9999/";
-const IMAGES_URL = "/flowers/images/";
+const API_URL = "./api/";
+const IMAGES_URL = "./images/";
 // IMAGES_DIR="/home/user/example/images"  # Absolute path
 
 // resize image quickly
@@ -84,13 +83,8 @@ async function copyURLToClipboard() {
 
   var url = flower.style.backgroundImage.match(/url\(["']?([^"']*)["']?\)/)[1];
 
-  // Prepend base URL if it's a relative path
-  if (!url.startsWith("http://") && !url.startsWith("https://")) {
-    url = BASE_URL + url;
-  }
-
   try {
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText(new URL(url, document.baseURI).href);
     console.log("URL copied to clipboard!");
   } catch (error) {
     console.error("Failed to copy URL to clipboard:", error);
@@ -729,15 +723,12 @@ function fixPageSize() {
 }
 
 function getNewImage() {
+  const page = document.getElementById("page");
   const promise = new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
 
-    var loading = document.getElementById("loading");
-    var page = document.getElementById("page");
-
     var rnd_qs = Math.floor(Math.random() * 10000);
     request.open("GET", API_URL + "?q=" + rnd_qs);
-    //console.log('/flowers/api?q=' + rnd_qs)
 
     request.onload = () => {
       if (request.status === 200) {

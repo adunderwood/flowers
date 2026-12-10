@@ -91,7 +91,11 @@ By default the name of the images directory is simply ./images. To change it, yo
 
 ### Navigate to the directory
 
-<a href="http://localhost/flowers">http://localhost/flowers</a>
+Open the directory URL with its trailing slash, such as <http://localhost/flowers/>.
+For a dedicated subdomain, set the web server's document root to the Flowers
+checkout and open the subdomain root. The web server must serve `api/index.php`
+for requests to `api/`. PHP uses cURL to reach the Node API configured in
+`api/.env`.
 
 ## Download Flower Images*
 
@@ -162,10 +166,12 @@ API_PORT="9999"
 
 ### Frontend Configuration (scripts/main.js)
 ```javascript
-const BASE_URL = "https://alanunderwood.com";  // Base URL for image links
-const API_URL = "/flowers/api";                // API endpoint
-const IMAGES_URL = "/flowers/images/";         // Direct image path
+const API_URL = "./api/";
+const IMAGES_URL = "./images/";
 ```
+
+Both paths resolve relative to the page so they work at the site root or in a
+subdirectory.
 
 ## Performance Notes
 
